@@ -14,16 +14,23 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - name: Create project structure
         run: |
+          mkdir -p www
+          cat << 'EOF' > www/index.html
+          <!doctype html>
+          <html><head><meta charset="utf-8"><title>Star Frontier</title></head>
+          <body><h1>Star Frontier</h1></body></html>
+          EOF
+
           cat << 'EOF' > package.json
           {
             "name": "star-frontier",
@@ -43,8 +50,6 @@ jobs:
             "webDir": "www"
           }
           EOF
-
-          mkdir -p www
 
       - name: Install dependencies and build APK
         run: |
