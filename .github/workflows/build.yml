@@ -25,7 +25,7 @@ jobs:
       - name: Unpack and repair game code
         run: |
           unzip -o android-github-project.zip
-          python3 -c '
+          python3 << 'EOF'
           import os, glob, re
 
           html_files = glob.glob("**/index.html", recursive=True)
@@ -33,9 +33,8 @@ jobs:
           web_dir = os.path.dirname(index_path) or "."
 
           with open("capacitor.config.json", "w", encoding="utf-8") as f:
-              f.write(f"{{\"appId\": \"com.starfrontier.game\", \"appName\": \"StarShips Eva\", \"webDir\": \"{web_dir}\"}}")
+              f.write(f'{{"appId": "com.starfrontier.game", "appName": "StarShips Eva", "webDir": "{web_dir}"}}')
 
-          # 1. Дописываем renderLoop и завершаем unlockSlot в GameEngine.js
           ge_path = os.path.join(web_dir, "03_core/engine/GameEngine.js")
           if os.path.exists(ge_path):
               with open(ge_path, "r", encoding="utf-8") as f:
@@ -52,12 +51,11 @@ jobs:
               if (this.scene && this.scene.draw) this.scene.draw(this.ctx, w, h);
               const ship = SHIPS[this.state.ship.id] || { hullClass: "frigate", name: "Фрегат" };
               const hpRatio = this.state.ship.hp / (this.state.ship.maxHp || 100);
-              ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.55, ship.hullClass, ship.name, this.state.flight.active, hpRatio);
-              // Отрисовка сетки отсеков корабля вокруг корпуса
+              ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.52, ship.hullClass, ship.name, this.state.flight.active, hpRatio);
               const slots = this.state.ship.slots || [];
               const cols = 4, size = 26, gap = 6;
               const startX = w * 0.5 - ((cols * size + (cols - 1) * gap) / 2);
-              const startY = h * 0.55 + 68;
+              const startY = h * 0.52 + 66;
               slots.forEach((sl, idx) => {
                 const c = idx % cols, r = Math.floor(idx / cols);
                 const sx = startX + c * (size + gap), sy = startY + r * (size + gap);
@@ -72,7 +70,7 @@ jobs:
               });
               if (this.state.flight.enemy) {
                 const e = this.state.flight.enemy;
-                ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.22, "pirate_cruiser", e.name, true, e.hp / e.maxHp);
+                ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.2, "pirate_cruiser", e.name, true, e.hp / e.maxHp);
               }
               requestAnimationFrame(() => this.renderLoop());
             }
@@ -83,14 +81,12 @@ jobs:
                   with open(ge_path, "w", encoding="utf-8") as f:
                       f.write(ge)
 
-          # 2. Создаем контроллер интро, загрузки и привязки всех кнопок
           boot_js = """
           import { GameState } from "./03_core/state/GameState.js";
           import { GameEngine } from "./03_core/engine/GameEngine.js";
           import { AudioSystem } from "./05_systems/audio/AudioSystem.js";
           import { RaidCallSystem } from "./05_systems/comms/RaidCallSystem.js";
           import { AchievementSystem } from "./05_systems/progression/AchievementSystem.js";
-          import { CONFIG } from "./02_data/world/sectors.js";
 
           function initIntroAndLoader() {
             const startup = document.createElement("div");
@@ -146,21 +142,18 @@ jobs:
           window.addEventListener("DOMContentLoaded", () => {
             initIntroAndLoader();
 
-            // Скрываем все модальные окна при старте
-            const modals = document.querySelectorAll(".modal, [id*=\"modal\"]");
+            const modals = document.querySelectorAll('.modal, [id*="modal"]');
             modals.forEach(m => m.style.display = "none");
 
-            // Убеждаемся, что есть canvas для игры
             let canvas = document.getElementById("game-canvas");
             if (!canvas) {
               const vp = document.querySelector(".viewport") || document.body;
               canvas = document.createElement("canvas");
               canvas.id = "game-canvas";
-              canvas.style.cssText = "width:100%;height:280px;display:block;background:#030712;";
+              canvas.style.cssText = "width:100%;height:290px;display:block;background:#030712;";
               vp.prepend(canvas);
             }
 
-            // Привязываем все кнопки управления по тексту или data-атрибутам
             document.querySelectorAll("button").forEach(btn => {
               const txt = btn.textContent.trim();
               if (txt.includes("Закрыть")) {
@@ -192,8 +185,16 @@ jobs:
               }
             });
 
-            // Инициализируем движок
             try {
               const state = new GameState();
               const audio = new AudioSystem();
               const ui = {
+                closeModals: () => modals.forEach(m => m.style.display = "none"),
+                log: (msg) => {
+                  const box = document.getElementById("messages") || document.querySelector(".chat-messages");
+                  if (box) { const p = document.createElement("div"); p.textContent = msg; box.appendChild(p); }
+                },
+                updateAll: () => {}
+              };
+              const rc = new RaidCallSystem(state, ui);
+              const ach = new AchievementSystem(state, ui);
