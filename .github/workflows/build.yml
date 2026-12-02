@@ -24,7 +24,7 @@ jobs:
 
       - name: Unpack and patch game
         run: |
-          unzip -o android-github-project.zip
+          unzip -o android-github-project.zip -x ".github/*"
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.starfrontier.game",
