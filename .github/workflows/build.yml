@@ -22,89 +22,178 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Unpack project and fix WebView issues
+      - name: Unpack and repair game code
         run: |
           unzip -o android-github-project.zip
           python3 -c '
-          import os, glob
+          import os, glob, re
 
-          # Ищем index.html в распакованных папках
           html_files = glob.glob("**/index.html", recursive=True)
           index_path = html_files[0] if html_files else "www/index.html"
           web_dir = os.path.dirname(index_path) or "."
 
-          # Обновляем capacitor.config.json на найденную папку
           with open("capacitor.config.json", "w", encoding="utf-8") as f:
               f.write(f"{{\"appId\": \"com.starfrontier.game\", \"appName\": \"StarShips Eva\", \"webDir\": \"{web_dir}\"}}")
 
-          with open(index_path, "r", encoding="utf-8") as f:
-              html = f.read()
+          # 1. Дописываем renderLoop и завершаем unlockSlot в GameEngine.js
+          ge_path = os.path.join(web_dir, "03_core/engine/GameEngine.js")
+          if os.path.exists(ge_path):
+              with open(ge_path, "r", encoding="utf-8") as f:
+                  ge = f.read()
+              if "renderLoop()" not in ge:
+                  patch_ge = """
+              this.state.save(true); this.ui.updateAll();
+            }
+            renderLoop() {
+              if (!this.ctx || !this.canvas) return;
+              const w = this.canvas.width, h = this.canvas.height;
+              this.ctx.clearRect(0, 0, w, h);
+              if (this.scene && this.scene.update) this.scene.update(w, h, this.state.flight.active);
+              if (this.scene && this.scene.draw) this.scene.draw(this.ctx, w, h);
+              const ship = SHIPS[this.state.ship.id] || { hullClass: "frigate", name: "Фрегат" };
+              const hpRatio = this.state.ship.hp / (this.state.ship.maxHp || 100);
+              ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.55, ship.hullClass, ship.name, this.state.flight.active, hpRatio);
+              // Отрисовка сетки отсеков корабля вокруг корпуса
+              const slots = this.state.ship.slots || [];
+              const cols = 4, size = 26, gap = 6;
+              const startX = w * 0.5 - ((cols * size + (cols - 1) * gap) / 2);
+              const startY = h * 0.55 + 68;
+              slots.forEach((sl, idx) => {
+                const c = idx % cols, r = Math.floor(idx / cols);
+                const sx = startX + c * (size + gap), sy = startY + r * (size + gap);
+                this.ctx.strokeStyle = sl.unlocked ? (sl.item ? "#38bdf8" : "#64748b") : "#334155";
+                this.ctx.fillStyle = sl.unlocked ? "rgba(15, 23, 42, 0.85)" : "rgba(15, 23, 42, 0.4)";
+                this.ctx.fillRect(sx, sy, size, size);
+                this.ctx.strokeRect(sx, sy, size, size);
+                this.ctx.fillStyle = "#94a3b8";
+                this.ctx.font = "11px sans-serif";
+                this.ctx.textAlign = "center";
+                this.ctx.fillText(sl.unlocked ? (sl.item ? "⚙" : "+") : "🔒", sx + size / 2, sy + 17);
+              });
+              if (this.state.flight.enemy) {
+                const e = this.state.flight.enemy;
+                ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.22, "pirate_cruiser", e.name, true, e.hp / e.maxHp);
+              }
+              requestAnimationFrame(() => this.renderLoop());
+            }
+          }
+          """
+                  ge = re.sub(r"for \(let r in sl\.unlockCost\) this\.state\.resources\[r\] -= sl\.unlockCost\[r\];\s*\}\s*\}",
+                              "for (let r in sl.unlockCost) this.state.resources[r] -= sl.unlockCost[r];\n    sl.unlocked = true;" + patch_ge, ge)
+                  with open(ge_path, "w", encoding="utf-8") as f:
+                      f.write(ge)
 
-          # Добавляем исправление размеров canvas, отладку ошибок и нормализацию модулей
-          fix_block = """
-          <style>
-            .viewport { width: 100% !important; height: 42vh !important; min-height: 260px !important; display: block !important; position: relative !important; }
-            .viewport canvas { width: 100% !important; height: 100% !important; display: block !important; }
-            #intro { width: 100% !important; height: 220px !important; display: block !important; }
-            #debug-banner { position: fixed; top: 0; left: 0; right: 0; background: rgba(180,20,20,0.92); color: #fff; font: 12px monospace; z-index: 99999; padding: 6px; display: none; white-space: pre-wrap; }
-          </style>
-          <div id="debug-banner"></div>
-          <script>
-            window.addEventListener("error", e => {
-              const b = document.getElementById("debug-banner");
-              if (b) { b.style.display = "block"; b.textContent += "ERR: " + e.message + " (" + (e.filename||"").split("/").pop() + ":" + e.lineno + ")\\n"; }
-            });
-            window.addEventListener("unhandledrejection", e => {
-              const b = document.getElementById("debug-banner");
-              if (b) { b.style.display = "block"; b.textContent += "PROMISE: " + e.reason + "\\n"; }
-            });
-            window.addEventListener("DOMContentLoaded", () => {
-              const fixCanvas = () => {
-                document.querySelectorAll("canvas").forEach(c => {
-                  const r = c.getBoundingClientRect();
-                  if (r.width > 0 && r.height > 0 && (c.width !== Math.floor(r.width) || c.height !== Math.floor(r.height))) {
-                    c.width = Math.floor(r.width);
-                    c.height = Math.floor(r.height);
-                    window.dispatchEvent(new Event("resize"));
+          # 2. Создаем контроллер интро, загрузки и привязки всех кнопок
+          boot_js = """
+          import { GameState } from "./03_core/state/GameState.js";
+          import { GameEngine } from "./03_core/engine/GameEngine.js";
+          import { AudioSystem } from "./05_systems/audio/AudioSystem.js";
+          import { RaidCallSystem } from "./05_systems/comms/RaidCallSystem.js";
+          import { AchievementSystem } from "./05_systems/progression/AchievementSystem.js";
+          import { CONFIG } from "./02_data/world/sectors.js";
+
+          function initIntroAndLoader() {
+            const startup = document.createElement("div");
+            startup.id = "startup-overlay";
+            startup.style.cssText = "position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 35%,#0f2942,#030712 80%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;color:#e2e8f0;font-family:system-ui,sans-serif;";
+            startup.innerHTML = `
+              <h2 style="margin:0 0 12px;letter-spacing:2px;color:#38bdf8;">STARSHIPS-EVA</h2>
+              <canvas id="intro-canvas" width="320" height="180" style="width:100%;max-width:420px;height:180px;background:#020617;border:1px solid #1e3a5f;border-radius:8px;"></canvas>
+              <div style="width:100%;max-width:420px;height:8px;background:#0f172a;border-radius:4px;margin:14px 0 8px;overflow:hidden;">
+                <div id="load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);transition:width 0.1s;"></div>
+              </div>
+              <div id="load-text" style="font-size:13px;color:#94a3b8;">Инициализация систем корабля... 0%</div>
+              <button id="enter-game-btn" style="display:none;margin-top:16px;padding:12px 28px;background:#0284c7;color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:bold;">🚀 Войти в систему</button>
+            `;
+            document.body.appendChild(startup);
+
+            const ic = document.getElementById("intro-canvas");
+            const ictx = ic.getContext("2d");
+            const stars = Array.from({length: 45}, () => ({x: Math.random()*320, y: Math.random()*180, s: 1+Math.random()*3}));
+            let shipY = 190, animId;
+            function drawIntro() {
+              ictx.fillStyle = "#020617"; ictx.fillRect(0,0,320,180);
+              ictx.fillStyle = "#cbd5e1";
+              stars.forEach(st => { st.y += st.s; if (st.y > 180) st.y = 0; ictx.fillRect(st.x, st.y, 1.5, 1.5); });
+              if (shipY > 90) shipY -= 1.2;
+              ictx.save(); ictx.translate(160, shipY);
+              ictx.fillStyle = "#38bdf8"; ictx.fillRect(-8, 18, 4, 16); ictx.fillRect(4, 18, 4, 16);
+              ictx.fillStyle = "#334155"; ictx.strokeStyle = "#38bdf8";
+              ictx.beginPath(); ictx.moveTo(0,-28); ictx.lineTo(22,16); ictx.lineTo(-22,16); ictx.closePath(); ictx.fill(); ictx.stroke();
+              ictx.restore();
+              animId = requestAnimationFrame(drawIntro);
+            }
+            drawIntro();
+
+            let pct = 0;
+            const timer = setInterval(() => {
+              pct += 5;
+              document.getElementById("load-bar").style.width = pct + "%";
+              document.getElementById("load-text").textContent = "Загрузка секторов и модулей... " + pct + "%";
+              if (pct >= 100) {
+                clearInterval(timer);
+                document.getElementById("load-text").textContent = "Системы готовы к полету";
+                document.getElementById("enter-game-btn").style.display = "block";
+              }
+            }, 60);
+
+            document.getElementById("enter-game-btn").onclick = () => {
+              cancelAnimationFrame(animId);
+              startup.remove();
+            };
+          }
+
+          window.addEventListener("DOMContentLoaded", () => {
+            initIntroAndLoader();
+
+            // Скрываем все модальные окна при старте
+            const modals = document.querySelectorAll(".modal, [id*=\"modal\"]");
+            modals.forEach(m => m.style.display = "none");
+
+            // Убеждаемся, что есть canvas для игры
+            let canvas = document.getElementById("game-canvas");
+            if (!canvas) {
+              const vp = document.querySelector(".viewport") || document.body;
+              canvas = document.createElement("canvas");
+              canvas.id = "game-canvas";
+              canvas.style.cssText = "width:100%;height:280px;display:block;background:#030712;";
+              vp.prepend(canvas);
+            }
+
+            // Привязываем все кнопки управления по тексту или data-атрибутам
+            document.querySelectorAll("button").forEach(btn => {
+              const txt = btn.textContent.trim();
+              if (txt.includes("Закрыть")) {
+                btn.onclick = () => modals.forEach(m => m.style.display = "none");
+              } else if (txt.includes("Начать полет")) {
+                btn.onclick = () => {
+                  const reg = btn.closest("div, section");
+                  if (reg) reg.style.display = "none";
+                };
+              } else {
+                const map = {
+                  "Маршрут": "Выбор сектора",
+                  "Ангар": "Трюм",
+                  "Отсеки": "Отсеки выживания",
+                  "Верфь": "Космическая Верфь",
+                  "Награды": "Награды",
+                  "Графика": "Графика",
+                  "Сейвы": "Сейвы"
+                };
+                for (const [key, heading] of Object.entries(map)) {
+                  if (txt.includes(key)) {
+                    btn.onclick = () => {
+                      modals.forEach(m => {
+                        m.style.display = m.textContent.includes(heading) ? "block" : "none";
+                      });
+                    };
                   }
-                });
-              };
-              setTimeout(fixCanvas, 150);
-              setTimeout(fixCanvas, 600);
-              new ResizeObserver(fixCanvas).observe(document.body);
+                }
+              }
             });
-          </script>
-          """
-          html = html.replace("</head>", fix_block + "\n</head>")
-          with open(index_path, "w", encoding="utf-8") as f:
-              f.write(html)
-          '
 
-      - name: Install dependencies and build APK
-        run: |
-          npm install
-          npx cap add android
-          npx cap sync android
-          python3 -c '
-          path = "android/app/src/main/AndroidManifest.xml"
-          with open(path, "r", encoding="utf-8") as f:
-              m = f.read()
-          perms = """
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-          """
-          if "RECORD_AUDIO" not in m:
-              m = m.replace("<application", perms + "\n    <application")
-          with open(path, "w", encoding="utf-8") as f:
-              f.write(m)
-          '
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: starfrontier-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+            // Инициализируем движок
+            try {
+              const state = new GameState();
+              const audio = new AudioSystem();
+              const ui = {
