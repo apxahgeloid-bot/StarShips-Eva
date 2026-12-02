@@ -22,66 +22,53 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Unpack and repair game code
+      - name: Unpack and patch game
         run: |
           unzip -o android-github-project.zip
-          python3 << 'EOF'
-          import os, glob, re
-
-          html_files = glob.glob("**/index.html", recursive=True)
-          index_path = html_files[0] if html_files else "www/index.html"
-          web_dir = os.path.dirname(index_path) or "."
-
-          with open("capacitor.config.json", "w", encoding="utf-8") as f:
-              f.write(f'{{"appId": "com.starfrontier.game", "appName": "StarShips Eva", "webDir": "{web_dir}"}}')
-
-          ge_path = os.path.join(web_dir, "03_core/engine/GameEngine.js")
-          if os.path.exists(ge_path):
-              with open(ge_path, "r", encoding="utf-8") as f:
-                  ge = f.read()
-              if "renderLoop()" not in ge:
-                  patch_ge = """
-              this.state.save(true); this.ui.updateAll();
-            }
-            renderLoop() {
-              if (!this.ctx || !this.canvas) return;
-              const w = this.canvas.width, h = this.canvas.height;
-              this.ctx.clearRect(0, 0, w, h);
-              if (this.scene && this.scene.update) this.scene.update(w, h, this.state.flight.active);
-              if (this.scene && this.scene.draw) this.scene.draw(this.ctx, w, h);
-              const ship = SHIPS[this.state.ship.id] || { hullClass: "frigate", name: "Фрегат" };
-              const hpRatio = this.state.ship.hp / (this.state.ship.maxHp || 100);
-              ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.52, ship.hullClass, ship.name, this.state.flight.active, hpRatio);
-              const slots = this.state.ship.slots || [];
-              const cols = 4, size = 26, gap = 6;
-              const startX = w * 0.5 - ((cols * size + (cols - 1) * gap) / 2);
-              const startY = h * 0.52 + 66;
-              slots.forEach((sl, idx) => {
-                const c = idx % cols, r = Math.floor(idx / cols);
-                const sx = startX + c * (size + gap), sy = startY + r * (size + gap);
-                this.ctx.strokeStyle = sl.unlocked ? (sl.item ? "#38bdf8" : "#64748b") : "#334155";
-                this.ctx.fillStyle = sl.unlocked ? "rgba(15, 23, 42, 0.85)" : "rgba(15, 23, 42, 0.4)";
-                this.ctx.fillRect(sx, sy, size, size);
-                this.ctx.strokeRect(sx, sy, size, size);
-                this.ctx.fillStyle = "#94a3b8";
-                this.ctx.font = "11px sans-serif";
-                this.ctx.textAlign = "center";
-                this.ctx.fillText(sl.unlocked ? (sl.item ? "⚙" : "+") : "🔒", sx + size / 2, sy + 17);
-              });
-              if (this.state.flight.enemy) {
-                const e = this.state.flight.enemy;
-                ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.2, "pirate_cruiser", e.name, true, e.hp / e.maxHp);
-              }
-              requestAnimationFrame(() => this.renderLoop());
-            }
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.starfrontier.game",
+            "appName": "StarShips Eva",
+            "webDir": "www"
           }
-          """
-                  ge = re.sub(r"for \(let r in sl\.unlockCost\) this\.state\.resources\[r\] -= sl\.unlockCost\[r\];\s*\}\s*\}",
-                              "for (let r in sl.unlockCost) this.state.resources[r] -= sl.unlockCost[r];\n    sl.unlocked = true;" + patch_ge, ge)
-                  with open(ge_path, "w", encoding="utf-8") as f:
-                      f.write(ge)
+          EOF
 
-          boot_js = """
+          cat << 'EOF' >> www/03_core/engine/GameEngine.js
+
+          GameEngine.prototype.renderLoop = function() {
+            if (!this.ctx || !this.canvas) return;
+            const w = this.canvas.width, h = this.canvas.height;
+            this.ctx.clearRect(0, 0, w, h);
+            if (this.scene && this.scene.update) this.scene.update(w, h, this.state.flight.active);
+            if (this.scene && this.scene.draw) this.scene.draw(this.ctx, w, h);
+            const ship = SHIPS[this.state.ship.id] || { hullClass: "frigate", name: "Фрегат" };
+            const hpRatio = this.state.ship.hp / (this.state.ship.maxHp || 100);
+            ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.5, ship.hullClass, ship.name, this.state.flight.active, hpRatio);
+            const slots = this.state.ship.slots || [];
+            const cols = 4, size = 26, gap = 6;
+            const startX = w * 0.5 - ((cols * size + (cols - 1) * gap) / 2);
+            const startY = h * 0.5 + 64;
+            slots.forEach((sl, idx) => {
+              const c = idx % cols, r = Math.floor(idx / cols);
+              const sx = startX + c * (size + gap), sy = startY + r * (size + gap);
+              this.ctx.strokeStyle = sl.unlocked ? (sl.item ? "#38bdf8" : "#64748b") : "#334155";
+              this.ctx.fillStyle = sl.unlocked ? "rgba(15, 23, 42, 0.85)" : "rgba(15, 23, 42, 0.4)";
+              this.ctx.fillRect(sx, sy, size, size);
+              this.ctx.strokeRect(sx, sy, size, size);
+              this.ctx.fillStyle = "#94a3b8";
+              this.ctx.font = "11px sans-serif";
+              this.ctx.textAlign = "center";
+              this.ctx.fillText(sl.unlocked ? (sl.item ? "⚙" : "+") : "🔒", sx + size / 2, sy + 17);
+            });
+            if (this.state.flight.enemy) {
+              const e = this.state.flight.enemy;
+              ShipRenderer.drawEveShip(this.ctx, w * 0.5, h * 0.18, "pirate_cruiser", e.name, true, e.hp / e.maxHp);
+            }
+            requestAnimationFrame(() => this.renderLoop());
+          };
+          EOF
+
+          cat << 'EOF' > www/boot-android.js
           import { GameState } from "./03_core/state/GameState.js";
           import { GameEngine } from "./03_core/engine/GameEngine.js";
           import { AudioSystem } from "./05_systems/audio/AudioSystem.js";
@@ -92,15 +79,7 @@ jobs:
             const startup = document.createElement("div");
             startup.id = "startup-overlay";
             startup.style.cssText = "position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 35%,#0f2942,#030712 80%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;color:#e2e8f0;font-family:system-ui,sans-serif;";
-            startup.innerHTML = `
-              <h2 style="margin:0 0 12px;letter-spacing:2px;color:#38bdf8;">STARSHIPS-EVA</h2>
-              <canvas id="intro-canvas" width="320" height="180" style="width:100%;max-width:420px;height:180px;background:#020617;border:1px solid #1e3a5f;border-radius:8px;"></canvas>
-              <div style="width:100%;max-width:420px;height:8px;background:#0f172a;border-radius:4px;margin:14px 0 8px;overflow:hidden;">
-                <div id="load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);transition:width 0.1s;"></div>
-              </div>
-              <div id="load-text" style="font-size:13px;color:#94a3b8;">Инициализация систем корабля... 0%</div>
-              <button id="enter-game-btn" style="display:none;margin-top:16px;padding:12px 28px;background:#0284c7;color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:bold;">🚀 Войти в систему</button>
-            `;
+            startup.innerHTML = '<h2 style="margin:0 0 12px;letter-spacing:2px;color:#38bdf8;">STARSHIPS-EVA</h2><canvas id="intro-canvas" width="320" height="180" style="width:100%;max-width:420px;height:180px;background:#020617;border:1px solid #1e3a5f;border-radius:8px;"></canvas><div style="width:100%;max-width:420px;height:8px;background:#0f172a;border-radius:4px;margin:14px 0 8px;overflow:hidden;"><div id="load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);transition:width 0.1s;"></div></div><div id="load-text" style="font-size:13px;color:#94a3b8;">Инициализация систем... 0%</div><button id="enter-game-btn" style="display:none;margin-top:16px;padding:12px 28px;background:#0284c7;color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:bold;">🚀 Войти в систему</button>';
             document.body.appendChild(startup);
 
             const ic = document.getElementById("intro-canvas");
@@ -125,7 +104,7 @@ jobs:
             const timer = setInterval(() => {
               pct += 5;
               document.getElementById("load-bar").style.width = pct + "%";
-              document.getElementById("load-text").textContent = "Загрузка секторов и модулей... " + pct + "%";
+              document.getElementById("load-text").textContent = "Загрузка секторов... " + pct + "%";
               if (pct >= 100) {
                 clearInterval(timer);
                 document.getElementById("load-text").textContent = "Системы готовы к полету";
@@ -141,7 +120,6 @@ jobs:
 
           window.addEventListener("DOMContentLoaded", () => {
             initIntroAndLoader();
-
             const modals = document.querySelectorAll('.modal, [id*="modal"]');
             modals.forEach(m => m.style.display = "none");
 
@@ -198,3 +176,22 @@ jobs:
               };
               const rc = new RaidCallSystem(state, ui);
               const ach = new AchievementSystem(state, ui);
+              window.gameEngine = new GameEngine(state, ui, rc, audio, ach);
+            } catch (err) {
+              console.error("Engine init error:", err);
+            }
+          });
+          EOF
+
+          sed -i 's|</body>|<style>.viewport,#game-canvas{width:100%!important;height:290px!important;display:block!important;background:#030712;}.modal{position:fixed;inset:10% 5%;z-index:500;background:#0f172a;border:1px solid #38bdf8;border-radius:10px;padding:16px;overflow-y:auto;max-height:80vh;}</style><script type="module" src="./boot-android.js"></script></body>|g' www/index.html
+
+      - name: Install dependencies and build APK
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><application|' android/app/src/main/AndroidManifest.xml
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
