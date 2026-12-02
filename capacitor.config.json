@@ -1,0 +1,6 @@
+{
+  "appId": "com.starfrontier.game",
+  "appName": "Star Frontier",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
